@@ -84,14 +84,36 @@ export default function PainelVendedor({ idVendedor, nome, inicial }) {
   const [virouVenda, setVirouVenda] = useState(false);
   const [valorVenda, setValorVenda] = useState("");
 
-  // ── Estado de dados
+  // ── Estado de dados — atendimentos
   const [atendimentos, setAtendimentos] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [erroSalvar, setErroSalvar] = useState("");
-  const [deletando, setDeletando] = useState(null); // id em processo de deleção
+  const [deletando, setDeletando] = useState(null);
+
+  // ── Estado de dados — jornada
+  const [jornada, setJornada] = useState(undefined); // undefined = ainda carregando
+  const [jornadaAcao, setJornadaAcao] = useState(false);
+  const [jornadaErro, setJornadaErro] = useState("");
 
   const router = useRouter();
+
+  // ── Busca jornada de hoje no banco
+  const buscarJornada = useCallback(async () => {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("jornadas")
+      .select("id_jornada, hora_inicio, hora_fim")
+      .eq("id_vendedor", idVendedor)
+      .eq("data", hoje())
+      .maybeSingle(); // retorna null se não existir, sem lançar erro
+
+    if (error) {
+      setJornadaErro("Erro ao carregar jornada.");
+    } else {
+      setJornada(data); // null = não existe jornada hoje; objeto = existe
+    }
+  }, [idVendedor]);
 
   // ── Busca atendimentos do dia no banco
   const buscarAtendimentos = useCallback(async () => {
@@ -108,8 +130,9 @@ export default function PainelVendedor({ idVendedor, nome, inicial }) {
   }, [idVendedor]);
 
   useEffect(() => {
+    buscarJornada();
     buscarAtendimentos();
-  }, [buscarAtendimentos]);
+  }, [buscarJornada, buscarAtendimentos]);
 
   // ── Indicadores calculados dos dados reais
   const totalLeads      = atendimentos.length;
@@ -122,6 +145,70 @@ export default function PainelVendedor({ idVendedor, nome, inicial }) {
 
   const metaValor  = 2000; // temporário — será ligado ao banco no próximo pedaço
   const metaLeads  = 30;
+
+  // ── Iniciar expediente
+  async function handleIniciar() {
+    setJornadaAcao(true);
+    setJornadaErro("");
+    const supabase = createClient();
+    const dataHoje = hoje();
+    // id_jornada é texto sem default — gerado aqui como "id_vendedor_data"
+    const idJornada = `${idVendedor}_${dataHoje}`;
+    const { data, error } = await supabase
+      .from("jornadas")
+      .insert({
+        id_jornada:  idJornada,
+        id_vendedor: idVendedor,
+        data:        dataHoje,
+        hora_inicio: horaAgora(),
+      })
+      .select("id_jornada, hora_inicio, hora_fim")
+      .single();
+
+    if (error) {
+      console.error("[JORNADA] erro ao iniciar:", error.code, error.message);
+      setJornadaErro(`Não foi possível iniciar o expediente. (${error.code}: ${error.message})`);
+    } else {
+      setJornada(data);
+    }
+    setJornadaAcao(false);
+  }
+
+  // ── Encerrar expediente
+  async function handleEncerrar() {
+    if (!jornada?.id_jornada) return;
+    setJornadaAcao(true);
+    setJornadaErro("");
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("jornadas")
+      .update({ hora_fim: horaAgora() })
+      .eq("id_jornada", jornada.id_jornada)
+      .select("id_jornada, hora_inicio, hora_fim")
+      .single();
+
+    if (error) {
+      console.error("[JORNADA] erro ao encerrar:", error.code, error.message);
+      setJornadaErro(`Não foi possível encerrar o expediente. (${error.code}: ${error.message})`);
+    } else {
+      setJornada(data);
+    }
+    setJornadaAcao(false);
+  }
+
+  // ── Calcula diferença entre hora_inicio e hora_fim (formato "HH:MM:SS")
+  function calcularTempo(inicio, fim) {
+    if (!inicio || !fim) return null;
+    const [hiH, hiM] = inicio.split(":").map(Number);
+    const [hfH, hfM] = fim.split(":").map(Number);
+    const totalMin = hfH * 60 + hfM - (hiH * 60 + hiM);
+    if (totalMin < 0) return null;
+    const horas = Math.floor(totalMin / 60);
+    const min = totalMin % 60;
+    if (horas === 0) return `${min}min`;
+    if (min === 0) return `${horas}h`;
+    return `${horas}h ${min}min`;
+  }
 
   // ── Salvar atendimento
   async function handleSalvar(e) {
@@ -261,22 +348,82 @@ export default function PainelVendedor({ idVendedor, nome, inicial }) {
           </div>
         </section>
 
-        {/* ── Jornada ── */}
+        {/* ── Jornada de hoje ── */}
         <section>
-          <SecaoTitulo>Jornada</SecaoTitulo>
+          <SecaoTitulo>Jornada de hoje</SecaoTitulo>
           <Card>
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="text-xs text-zinc-500 mb-1">Jornada de hoje</p>
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
-                  <p className="text-white font-semibold text-sm">Início: 08:05</p>
+            {/* Carregando */}
+            {jornada === undefined ? (
+              <p className="text-zinc-500 text-sm">Carregando…</p>
+
+            ) : jornadaErro ? (
+              <p className="text-red-400 text-sm">{jornadaErro}</p>
+
+            ) : jornada === null ? (
+              /* Estado 1: expediente não iniciado */
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs text-zinc-500 mb-1">Expediente</p>
+                  <p className="text-sm text-zinc-400">Não iniciado hoje</p>
+                </div>
+                <button
+                  onClick={handleIniciar}
+                  disabled={jornadaAcao}
+                  className="flex-shrink-0 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors active:scale-95"
+                >
+                  {jornadaAcao ? "Iniciando…" : "Iniciar expediente"}
+                </button>
+              </div>
+
+            ) : !jornada.hora_fim ? (
+              /* Estado 2: em andamento (inicio gravado, sem fim) */
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs text-zinc-500 mb-1.5">Em andamento</p>
+                  <div className="flex items-center gap-2">
+                    <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+                    <p className="text-white font-semibold text-sm">
+                      Início: {String(jornada.hora_inicio).substring(0, 5)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={handleEncerrar}
+                  disabled={jornadaAcao}
+                  className="flex-shrink-0 bg-red-500/10 border border-red-500/25 text-red-400 text-xs font-semibold px-4 py-2.5 rounded-xl hover:bg-red-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-colors active:scale-95"
+                >
+                  {jornadaAcao ? "Encerrando…" : "Encerrar expediente"}
+                </button>
+              </div>
+
+            ) : (
+              /* Estado 3: expediente encerrado */
+              <div className="flex flex-col gap-3">
+                <p className="text-xs text-zinc-500">Expediente encerrado</p>
+                <div className="flex items-center gap-5">
+                  <div>
+                    <p className="text-xs text-zinc-500 mb-0.5">Início</p>
+                    <p className="text-white font-semibold text-sm">
+                      {String(jornada.hora_inicio).substring(0, 5)}
+                    </p>
+                  </div>
+                  <div className="h-8 w-px bg-zinc-700" />
+                  <div>
+                    <p className="text-xs text-zinc-500 mb-0.5">Fim</p>
+                    <p className="text-white font-semibold text-sm">
+                      {String(jornada.hora_fim).substring(0, 5)}
+                    </p>
+                  </div>
+                  <div className="h-8 w-px bg-zinc-700" />
+                  <div>
+                    <p className="text-xs text-zinc-500 mb-0.5">Total</p>
+                    <p className="text-purple-400 font-bold text-sm">
+                      {calcularTempo(jornada.hora_inicio, jornada.hora_fim) ?? "—"}
+                    </p>
+                  </div>
                 </div>
               </div>
-              <button className="flex-shrink-0 bg-red-500/10 border border-red-500/25 text-red-400 text-xs font-semibold px-4 py-2.5 rounded-xl hover:bg-red-500/20 transition-colors active:scale-95">
-                Encerrar expediente
-              </button>
-            </div>
+            )}
           </Card>
         </section>
 
