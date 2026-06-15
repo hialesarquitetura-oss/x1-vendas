@@ -10,7 +10,7 @@ export default async function VendedorPage() {
 
   const { data: vendedor } = await supabase
     .from("vendedores")
-    .select("nome, perfil")
+    .select("id, nome, perfil")
     .eq("email", user.email)
     .single();
 
@@ -19,5 +19,11 @@ export default async function VendedorPage() {
 
   const inicial = vendedor.nome.charAt(0).toUpperCase();
 
-  return <PainelVendedor nome={vendedor.nome} inicial={inicial} />;
+  return (
+    <PainelVendedor
+      idVendedor={vendedor.id}
+      nome={vendedor.nome}
+      inicial={inicial}
+    />
+  );
 }

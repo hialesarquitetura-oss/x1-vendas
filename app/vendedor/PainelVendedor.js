@@ -1,22 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 
-// ─── Dados de exemplo (substituídos por dados reais na Fase 4) ───────────────
+// ─── Chips ainda como exemplo (serão ligados ao banco em fase futura) ─────────
 
 const chips = [
   { aparelho: 1, numero: "(88) 90000-0001", status: "ativo" },
   { aparelho: 1, numero: "(88) 90000-0002", status: "ativo" },
   { aparelho: 2, numero: "(88) 90000-0003", status: "reserva" },
   { aparelho: 2, numero: "(88) 90000-0004", status: "reserva" },
-];
-
-const atendimentos = [
-  { tipo: "ligacao", duracao: 8,  hora: "14:32", venda: true,  valor: 180 },
-  { tipo: "chat",    duracao: null, hora: "13:15", venda: false, valor: null },
-  { tipo: "ligacao", duracao: 12, hora: "10:47", venda: true,  valor: 250 },
 ];
 
 const STATUS = {
@@ -26,7 +20,21 @@ const STATUS = {
   banido:    { label: "Banido",    classes: "bg-red-500/10 text-red-400 border border-red-500/25" },
 };
 
-// ─── Componentes auxiliares ───────────────────────────────────────────────────
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function hoje() {
+  return new Date().toISOString().split("T")[0]; // "YYYY-MM-DD"
+}
+
+function horaAgora() {
+  return new Date().toTimeString().split(" ")[0]; // "HH:MM:SS"
+}
+
+function formatarValor(n) {
+  return Number(n || 0).toLocaleString("pt-BR", { minimumFractionDigits: 0 });
+}
+
+// ─── Componentes base ─────────────────────────────────────────────────────────
 
 function SecaoTitulo({ children }) {
   return (
@@ -69,20 +77,110 @@ function CartaoMeta({ titulo, valorAtual, valorTotal, formatAtual, formatTotal, 
 
 // ─── Painel principal ─────────────────────────────────────────────────────────
 
-export default function PainelVendedor({ nome, inicial }) {
+export default function PainelVendedor({ idVendedor, nome, inicial }) {
+  // ── Form
   const [canal, setCanal] = useState("ligacao");
+  const [duracaoMin, setDuracaoMin] = useState("");
   const [virouVenda, setVirouVenda] = useState(false);
+  const [valorVenda, setValorVenda] = useState("");
+
+  // ── Estado de dados
+  const [atendimentos, setAtendimentos] = useState([]);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [erroSalvar, setErroSalvar] = useState("");
+  const [deletando, setDeletando] = useState(null); // id em processo de deleção
+
   const router = useRouter();
 
-  const aparelho1 = chips.filter((c) => c.aparelho === 1);
-  const aparelho2 = chips.filter((c) => c.aparelho === 2);
+  // ── Busca atendimentos do dia no banco
+  const buscarAtendimentos = useCallback(async () => {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("atendimentos")
+      .select("*")
+      .eq("id_vendedor", idVendedor)
+      .eq("data", hoje())
+      .order("hora", { ascending: false });
 
+    if (!error) setAtendimentos(data || []);
+    setCarregando(false);
+  }, [idVendedor]);
+
+  useEffect(() => {
+    buscarAtendimentos();
+  }, [buscarAtendimentos]);
+
+  // ── Indicadores calculados dos dados reais
+  const totalLeads      = atendimentos.length;
+  const totalVendas     = atendimentos.filter((a) => a.virou_venda).length;
+  const totalValor      = atendimentos.filter((a) => a.virou_venda).reduce((s, a) => s + Number(a.valor_venda || 0), 0);
+  const totalLigacoes   = atendimentos.filter((a) => a.canal === "ligacao").length;
+  const minLigacoes     = atendimentos.filter((a) => a.canal === "ligacao").reduce((s, a) => s + (a.duracao_min || 0), 0);
+  const totalChats      = atendimentos.filter((a) => a.canal === "chat").length;
+  const conversao       = totalLeads > 0 ? Math.round((totalVendas / totalLeads) * 100) : 0;
+
+  const metaValor  = 2000; // temporário — será ligado ao banco no próximo pedaço
+  const metaLeads  = 30;
+
+  // ── Salvar atendimento
+  async function handleSalvar(e) {
+    e.preventDefault();
+    setErroSalvar("");
+    setSalvando(true);
+
+    const supabase = createClient();
+    const { error } = await supabase.from("atendimentos").insert({
+      id_vendedor:  idVendedor,
+      data:         hoje(),
+      hora:         horaAgora(),
+      canal:        canal,
+      duracao_min:  canal === "ligacao" && duracaoMin ? parseInt(duracaoMin) : null,
+      virou_venda:  virouVenda,
+      valor_venda:  virouVenda && valorVenda ? parseFloat(valorVenda) : null,
+    });
+
+    if (error) {
+      setErroSalvar("Não foi possível salvar. Tente novamente.");
+      setSalvando(false);
+      return;
+    }
+
+    // Limpar formulário
+    setCanal("ligacao");
+    setDuracaoMin("");
+    setVirouVenda(false);
+    setValorVenda("");
+    setSalvando(false);
+
+    await buscarAtendimentos();
+  }
+
+  // ── Remover atendimento
+  async function handleDeletar(id) {
+    setDeletando(id);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("atendimentos")
+      .delete()
+      .eq("id_atendimento", id);
+
+    if (!error) {
+      setAtendimentos((prev) => prev.filter((a) => a.id_atendimento !== id));
+    }
+    setDeletando(null);
+  }
+
+  // ── Logout
   async function handleSair() {
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push("/");
     router.refresh();
   }
+
+  const aparelho1 = chips.filter((c) => c.aparelho === 1);
+  const aparelho2 = chips.filter((c) => c.aparelho === 2);
 
   return (
     <div className="min-h-screen bg-zinc-950 pb-12">
@@ -108,48 +206,62 @@ export default function PainelVendedor({ nome, inicial }) {
 
       <div className="max-w-2xl mx-auto px-4 pt-6 flex flex-col gap-7">
 
-        {/* Metas do dia */}
+        {/* ── Metas do dia ── */}
         <section>
           <SecaoTitulo>Metas do dia</SecaoTitulo>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <CartaoMeta
               titulo="Meta de venda"
-              valorAtual={1200} valorTotal={2000}
-              formatAtual="R$ 1.200" formatTotal="de R$ 2.000"
-              textoFalta="Falta R$ 800"
+              valorAtual={totalValor}
+              valorTotal={metaValor}
+              formatAtual={`R$ ${formatarValor(totalValor)}`}
+              formatTotal={`de R$ ${formatarValor(metaValor)}`}
+              textoFalta={
+                totalValor >= metaValor
+                  ? "Meta batida!"
+                  : `Falta R$ ${formatarValor(metaValor - totalValor)}`
+              }
             />
             <CartaoMeta
               titulo="Leads atendidos"
-              valorAtual={18} valorTotal={30}
-              formatAtual="18" formatTotal="de 30 leads"
-              textoFalta="Faltam 12 leads"
+              valorAtual={totalLeads}
+              valorTotal={metaLeads}
+              formatAtual={`${totalLeads}`}
+              formatTotal={`de ${metaLeads} leads`}
+              textoFalta={
+                totalLeads >= metaLeads
+                  ? "Meta batida!"
+                  : `Faltam ${metaLeads - totalLeads} leads`
+              }
             />
           </div>
         </section>
 
-        {/* Indicadores do dia */}
+        {/* ── Indicadores do dia ── */}
         <section>
           <SecaoTitulo>Indicadores do dia</SecaoTitulo>
           <div className="grid grid-cols-3 gap-3">
             <Card className="flex flex-col gap-1.5 p-4">
               <p className="text-xs text-zinc-500">Vendas</p>
-              <p className="text-2xl font-bold text-white leading-none">4</p>
-              <p className="text-xs text-purple-400 font-semibold">33% conv.</p>
+              <p className="text-2xl font-bold text-white leading-none">{totalVendas}</p>
+              <p className="text-xs text-purple-400 font-semibold">{conversao}% conv.</p>
             </Card>
             <Card className="flex flex-col gap-1.5 p-4">
               <p className="text-xs text-zinc-500">Ligações</p>
-              <p className="text-2xl font-bold text-white leading-none">7</p>
-              <p className="text-xs text-zinc-500">52 min total</p>
+              <p className="text-2xl font-bold text-white leading-none">{totalLigacoes}</p>
+              <p className="text-xs text-zinc-500">
+                {minLigacoes > 0 ? `${minLigacoes} min` : "0 min"}
+              </p>
             </Card>
             <Card className="flex flex-col gap-1.5 p-4">
               <p className="text-xs text-zinc-500">Chats</p>
-              <p className="text-2xl font-bold text-white leading-none">5</p>
+              <p className="text-2xl font-bold text-white leading-none">{totalChats}</p>
               <p className="text-xs text-zinc-500">atendimentos</p>
             </Card>
           </div>
         </section>
 
-        {/* Jornada */}
+        {/* ── Jornada ── */}
         <section>
           <SecaoTitulo>Jornada</SecaoTitulo>
           <Card>
@@ -168,7 +280,7 @@ export default function PainelVendedor({ nome, inicial }) {
           </Card>
         </section>
 
-        {/* Meus números */}
+        {/* ── Meus números ── */}
         <section>
           <SecaoTitulo>Meus números</SecaoTitulo>
           <Card className="flex flex-col gap-5">
@@ -184,7 +296,10 @@ export default function PainelVendedor({ nome, inicial }) {
                 </div>
                 <div className="flex flex-col gap-2">
                   {grupo.map((chip) => (
-                    <div key={chip.numero} className="flex items-center justify-between bg-zinc-800/50 rounded-xl px-3.5 py-2.5">
+                    <div
+                      key={chip.numero}
+                      className="flex items-center justify-between bg-zinc-800/50 rounded-xl px-3.5 py-2.5"
+                    >
                       <span className="text-sm text-zinc-200 font-mono tracking-wide">{chip.numero}</span>
                       <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${STATUS[chip.status].classes}`}>
                         {STATUS[chip.status].label}
@@ -197,109 +312,175 @@ export default function PainelVendedor({ nome, inicial }) {
           </Card>
         </section>
 
-        {/* Registrar atendimento */}
+        {/* ── Registrar atendimento ── */}
         <section>
           <SecaoTitulo>Registrar atendimento</SecaoTitulo>
           <Card className="flex flex-col gap-4">
-            <div className="flex gap-2 bg-zinc-800 p-1 rounded-xl">
+            <form onSubmit={handleSalvar} className="flex flex-col gap-4">
+
+              {/* Toggle canal */}
+              <div className="flex gap-2 bg-zinc-800 p-1 rounded-xl">
+                {["ligacao", "chat"].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setCanal(c)}
+                    className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-all ${
+                      canal === c
+                        ? "bg-purple-600 text-white shadow-md shadow-purple-900/50"
+                        : "text-zinc-400 hover:text-zinc-300"
+                    }`}
+                  >
+                    {c === "ligacao" ? "Ligação" : "Chat"}
+                  </button>
+                ))}
+              </div>
+
+              {/* Duração — só para ligação */}
+              {canal === "ligacao" && (
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">
+                    Duração (minutos)
+                  </label>
+                  <input
+                    type="number"
+                    value={duracaoMin}
+                    onChange={(e) => setDuracaoMin(e.target.value)}
+                    placeholder="Ex: 8"
+                    min="1"
+                    className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white text-sm placeholder:text-zinc-600 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/30 transition-all"
+                  />
+                </div>
+              )}
+
+              {/* Checkbox virou venda */}
               <button
-                onClick={() => setCanal("ligacao")}
-                className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  canal === "ligacao"
-                    ? "bg-purple-600 text-white shadow-md shadow-purple-900/50"
-                    : "text-zinc-400 hover:text-zinc-300"
-                }`}
+                type="button"
+                onClick={() => setVirouVenda((v) => !v)}
+                className="flex items-center gap-3 text-left"
               >
-                Ligação
+                <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-all ${
+                  virouVenda ? "bg-purple-600 border-purple-600" : "bg-zinc-800 border-zinc-600"
+                }`}>
+                  {virouVenda && (
+                    <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  )}
+                </div>
+                <span className={`text-sm font-medium transition-colors ${virouVenda ? "text-white" : "text-zinc-400"}`}>
+                  Virou venda
+                </span>
               </button>
+
+              {/* Valor — só se virou venda */}
+              {virouVenda && (
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">
+                    Valor da venda (R$)
+                  </label>
+                  <input
+                    type="number"
+                    value={valorVenda}
+                    onChange={(e) => setValorVenda(e.target.value)}
+                    placeholder="Ex: 180"
+                    min="0"
+                    step="0.01"
+                    className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white text-sm placeholder:text-zinc-600 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/30 transition-all"
+                  />
+                </div>
+              )}
+
+              {/* Erro de salvar */}
+              {erroSalvar && (
+                <div className="bg-red-500/10 border border-red-500/25 rounded-xl px-4 py-3">
+                  <p className="text-red-400 text-sm">{erroSalvar}</p>
+                </div>
+              )}
+
+              {/* Botão salvar */}
               <button
-                onClick={() => setCanal("chat")}
-                className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  canal === "chat"
-                    ? "bg-purple-600 text-white shadow-md shadow-purple-900/50"
-                    : "text-zinc-400 hover:text-zinc-300"
-                }`}
+                type="submit"
+                disabled={salvando}
+                className="w-full bg-purple-600 hover:bg-purple-500 disabled:opacity-50 disabled:cursor-not-allowed active:bg-purple-700 active:scale-[0.98] text-white font-bold py-3.5 rounded-xl transition-all text-sm shadow-lg shadow-purple-900/40"
               >
-                Chat
+                {salvando ? "Salvando…" : "Adicionar atendimento"}
               </button>
-            </div>
-
-            {canal === "ligacao" && (
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Duração (minutos)</label>
-                <input
-                  type="number" placeholder="Ex: 8" min="1"
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white text-sm placeholder:text-zinc-600 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/30 transition-all"
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setVirouVenda((v) => !v)}
-              className="flex items-center gap-3 w-full text-left"
-            >
-              <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center flex-shrink-0 transition-all ${
-                virouVenda ? "bg-purple-600 border-purple-600" : "bg-zinc-800 border-zinc-600"
-              }`}>
-                {virouVenda && (
-                  <svg className="w-3 h-3 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                )}
-              </div>
-              <span className={`text-sm font-medium transition-colors ${virouVenda ? "text-white" : "text-zinc-400"}`}>
-                Virou venda
-              </span>
-            </button>
-
-            {virouVenda && (
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Valor da venda (R$)</label>
-                <input
-                  type="number" placeholder="Ex: 180" min="0"
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white text-sm placeholder:text-zinc-600 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/30 transition-all"
-                />
-              </div>
-            )}
-
-            <button className="w-full bg-purple-600 hover:bg-purple-500 active:bg-purple-700 active:scale-[0.98] text-white font-bold py-3.5 rounded-xl transition-all text-sm shadow-lg shadow-purple-900/40">
-              Adicionar atendimento
-            </button>
+            </form>
           </Card>
         </section>
 
-        {/* Atendimentos de hoje */}
+        {/* ── Atendimentos de hoje ── */}
         <section>
           <SecaoTitulo>Atendimentos de hoje</SecaoTitulo>
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
-            {atendimentos.map((a, i) => (
-              <div key={i} className={`px-5 py-4 flex items-center justify-between gap-4 ${
-                i < atendimentos.length - 1 ? "border-b border-zinc-800/80" : ""
-              }`}>
-                <div className="flex items-center gap-3">
-                  <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold flex-shrink-0 ${
-                    a.tipo === "ligacao" ? "bg-blue-500/15 text-blue-400" : "bg-teal-500/15 text-teal-400"
-                  }`}>
-                    {a.tipo === "ligacao" ? "TEL" : "CHT"}
+
+            {carregando ? (
+              <div className="px-5 py-8 text-center">
+                <p className="text-zinc-500 text-sm">Carregando…</p>
+              </div>
+            ) : atendimentos.length === 0 ? (
+              <div className="px-5 py-8 text-center">
+                <p className="text-zinc-500 text-sm">Nenhum atendimento registrado hoje.</p>
+                <p className="text-zinc-700 text-xs mt-1">Use o formulário acima para adicionar.</p>
+              </div>
+            ) : (
+              atendimentos.map((a, i) => (
+                <div
+                  key={a.id_atendimento}
+                  className={`px-5 py-4 flex items-center justify-between gap-4 ${
+                    i < atendimentos.length - 1 ? "border-b border-zinc-800/80" : ""
+                  }`}
+                >
+                  {/* Tipo + hora */}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold flex-shrink-0 ${
+                      a.canal === "ligacao" ? "bg-blue-500/15 text-blue-400" : "bg-teal-500/15 text-teal-400"
+                    }`}>
+                      {a.canal === "ligacao" ? "TEL" : "CHT"}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm text-white font-medium leading-none truncate">
+                        {a.canal === "ligacao" ? "Ligação" : "Chat"}
+                        {a.duracao_min ? ` · ${a.duracao_min} min` : ""}
+                      </p>
+                      <p className="text-xs text-zinc-500 mt-1">
+                        {String(a.hora).substring(0, 5)}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm text-white font-medium leading-none">
-                      {a.tipo === "ligacao" ? "Ligação" : "Chat"}{a.duracao ? ` · ${a.duracao} min` : ""}
-                    </p>
-                    <p className="text-xs text-zinc-500 mt-1">{a.hora}</p>
+
+                  {/* Valor + botão remover */}
+                  <div className="flex items-center gap-3 flex-shrink-0">
+                    {a.virou_venda ? (
+                      <div className="text-right">
+                        <p className="text-sm font-bold text-green-400">
+                          R$ {formatarValor(a.valor_venda)}
+                        </p>
+                        <p className="text-xs text-green-600 mt-0.5">Venda</p>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-zinc-600">Sem venda</span>
+                    )}
+
+                    <button
+                      onClick={() => handleDeletar(a.id_atendimento)}
+                      disabled={deletando === a.id_atendimento}
+                      className="w-8 h-8 rounded-lg bg-zinc-800 hover:bg-red-500/15 flex items-center justify-center text-zinc-500 hover:text-red-400 disabled:opacity-40 transition-colors flex-shrink-0"
+                      title="Remover"
+                    >
+                      {deletando === a.id_atendimento ? (
+                        <span className="text-xs">…</span>
+                      ) : (
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                      )}
+                    </button>
                   </div>
                 </div>
-                {a.venda ? (
-                  <div className="text-right flex-shrink-0">
-                    <p className="text-sm font-bold text-green-400">R$ {a.valor}</p>
-                    <p className="text-xs text-green-600 mt-0.5">Venda</p>
-                  </div>
-                ) : (
-                  <span className="text-xs text-zinc-600 flex-shrink-0">Sem venda</span>
-                )}
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </section>
 
