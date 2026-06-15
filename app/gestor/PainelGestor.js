@@ -4,13 +4,6 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 
-// ─── Dados de exemplo (substituídos por dados reais na Fase 4) ───────────────
-
-const vendedores = [
-  { nome: "Rian",  inicial: "R", valor: 1800, meta_valor: 2000, leads: 22, meta_leads: 30, vendas: 5, ligacoes: 9,  min_ligacoes: 61, chats: 13, conversao: 23 },
-  { nome: "Caio",  inicial: "C", valor: 1200, meta_valor: 2000, leads: 18, meta_leads: 30, vendas: 4, ligacoes: 7,  min_ligacoes: 52, chats: 11, conversao: 22 },
-  { nome: "Maike", inicial: "M", valor: 1150, meta_valor: 2000, leads: 22, meta_leads: 30, vendas: 2, ligacoes: 5,  min_ligacoes: 40, chats: 17, conversao: 9  },
-];
 
 
 // Normaliza "08:00:00" → "08:00" para o input type="time"
@@ -314,7 +307,7 @@ function CartaoVendedor({ v }) {
 
 // ─── Painel principal ─────────────────────────────────────────────────────────
 
-export default function PainelGestor({ nome, vendedoresList = [], metasList = [], chipsList = [] }) {
+export default function PainelGestor({ nome, vendedoresList = [], metasList = [], chipsList = [], atendimentosHoje = [] }) {
   const router = useRouter();
 
   async function handleSair() {
@@ -323,6 +316,33 @@ export default function PainelGestor({ nome, vendedoresList = [], metasList = []
     router.push("/");
     router.refresh();
   }
+
+  // Calcula stats individuais de cada vendedor a partir dos atendimentos reais de hoje
+  const vendedoresData = vendedoresList.map((v) => {
+    const meta       = metasList.find((m) => m.id_vendedor === v.id_vendedor);
+    const metaValor  = meta?.meta_valor_dia ?? 2000;
+    const metaLeads  = meta?.meta_leads_dia ?? 30;
+    const ats        = atendimentosHoje.filter((a) => a.id_vendedor === v.id_vendedor);
+    const leads      = ats.length;
+    const vendas     = ats.filter((a) => a.virou_venda).length;
+    const valor      = ats.filter((a) => a.virou_venda).reduce((s, a) => s + Number(a.valor_venda || 0), 0);
+    const ligacoes   = ats.filter((a) => a.canal === "ligacao").length;
+    const minLig     = ats.filter((a) => a.canal === "ligacao").reduce((s, a) => s + Number(a.duracao_min || 0), 0);
+    const chats      = ats.filter((a) => a.canal === "chat").length;
+    const conversao  = leads > 0 ? Math.round((vendas / leads) * 100) : 0;
+    return { nome: v.nome, inicial: v.nome.charAt(0).toUpperCase(), valor, meta_valor: metaValor, leads, meta_leads: metaLeads, vendas, ligacoes, min_ligacoes: minLig, chats, conversao };
+  });
+
+  // Resumo consolidado do time
+  const resumoVendido   = vendedoresData.reduce((s, v) => s + v.valor,  0);
+  const resumoLeads     = vendedoresData.reduce((s, v) => s + v.leads,  0);
+  const resumoVendas    = vendedoresData.reduce((s, v) => s + v.vendas, 0);
+  const resumoConversao = resumoLeads > 0 ? Math.round((resumoVendas / resumoLeads) * 100) : 0;
+  const resumoMetaTotal = vendedoresList.reduce((s, v) => {
+    const m = metasList.find((m) => m.id_vendedor === v.id_vendedor);
+    return s + (m?.meta_valor_dia ?? 2000);
+  }, 0);
+  const resumoPct = resumoMetaTotal > 0 ? Math.min(Math.round((resumoVendido / resumoMetaTotal) * 100), 100) : 0;
 
   return (
     <div className="min-h-screen bg-zinc-950 pb-12">
@@ -349,15 +369,15 @@ export default function PainelGestor({ nome, vendedoresList = [], metasList = []
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <Card className="col-span-2 sm:col-span-1 p-4 flex flex-col gap-1.5">
               <p className="text-xs text-zinc-500">Vendido hoje</p>
-              <p className="text-2xl font-bold text-white leading-none">R$ 4.150</p>
-              <p className="text-xs text-zinc-500">meta R$ 6.000</p>
+              <p className="text-2xl font-bold text-white leading-none">R$ {fmt(resumoVendido)}</p>
+              <p className="text-xs text-zinc-500">meta R$ {fmt(resumoMetaTotal)}</p>
               <div className="w-full bg-zinc-800 rounded-full h-1 mt-1">
-                <div className="bg-purple-600 h-1 rounded-full" style={{ width: "69%" }} />
+                <div className="bg-purple-600 h-1 rounded-full" style={{ width: `${resumoPct}%` }} />
               </div>
             </Card>
-            <Card className="p-4 flex flex-col gap-1.5"><p className="text-xs text-zinc-500">Leads</p><p className="text-2xl font-bold text-white leading-none">62</p><p className="text-xs text-zinc-500">atendidos</p></Card>
-            <Card className="p-4 flex flex-col gap-1.5"><p className="text-xs text-zinc-500">Vendas</p><p className="text-2xl font-bold text-white leading-none">11</p><p className="text-xs text-purple-400 font-medium">no dia</p></Card>
-            <Card className="p-4 flex flex-col gap-1.5"><p className="text-xs text-zinc-500">Conversão</p><p className="text-2xl font-bold text-white leading-none">18%</p><p className="text-xs text-zinc-500">do time</p></Card>
+            <Card className="p-4 flex flex-col gap-1.5"><p className="text-xs text-zinc-500">Leads</p><p className="text-2xl font-bold text-white leading-none">{resumoLeads}</p><p className="text-xs text-zinc-500">atendidos</p></Card>
+            <Card className="p-4 flex flex-col gap-1.5"><p className="text-xs text-zinc-500">Vendas</p><p className="text-2xl font-bold text-white leading-none">{resumoVendas}</p><p className="text-xs text-purple-400 font-medium">no dia</p></Card>
+            <Card className="p-4 flex flex-col gap-1.5"><p className="text-xs text-zinc-500">Conversão</p><p className="text-2xl font-bold text-white leading-none">{resumoConversao}%</p><p className="text-xs text-zinc-500">do time</p></Card>
           </div>
         </section>
 
@@ -365,7 +385,7 @@ export default function PainelGestor({ nome, vendedoresList = [], metasList = []
         <section>
           <SecaoTitulo>Vendedores</SecaoTitulo>
           <div className="flex flex-col gap-4">
-            {vendedores.map((v) => <CartaoVendedor key={v.nome} v={v} />)}
+            {vendedoresData.map((v) => <CartaoVendedor key={v.nome} v={v} />)}
           </div>
         </section>
 

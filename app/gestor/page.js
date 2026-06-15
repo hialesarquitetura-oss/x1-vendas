@@ -67,12 +67,20 @@ export default async function GestorPage() {
     .from("chips")
     .select("id_chip, id_vendedor, aparelho, tipo, numero, status, observacao");
 
+  // Busca atendimentos de HOJE de todos os vendedores (para o resumo e cartões)
+  const hoje = new Date().toISOString().split("T")[0];
+  const { data: atendimentosHoje } = await supabase
+    .from("atendimentos")
+    .select("id_vendedor, virou_venda, valor_venda, canal, duracao_min")
+    .eq("data", hoje);
+
   return (
     <PainelGestor
       nome={gestor.nome}
       vendedoresList={vendedoresList ?? []}
       metasList={metasList ?? []}
       chipsList={chipsList ?? []}
+      atendimentosHoje={atendimentosHoje ?? []}
     />
   );
 }
