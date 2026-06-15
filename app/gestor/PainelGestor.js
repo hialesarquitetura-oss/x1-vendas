@@ -435,7 +435,10 @@ export default function PainelGestor({ nome, vendedoresList = [], metasList = []
                 <p className="text-white font-semibold text-sm">Histórico do time</p>
                 <p className="text-xs text-zinc-500 mt-1">Relatórios semanais e mensais com gráficos</p>
               </div>
-              <button className="flex-shrink-0 bg-purple-600 hover:bg-purple-500 active:bg-purple-700 active:scale-[0.98] text-white text-sm font-bold px-4 py-2.5 rounded-xl transition-all shadow-lg shadow-purple-900/40">
+              <button
+                onClick={() => router.push("/gestor/relatorios")}
+                className="flex-shrink-0 bg-purple-600 hover:bg-purple-500 active:bg-purple-700 active:scale-[0.98] text-white text-sm font-bold px-4 py-2.5 rounded-xl transition-all shadow-lg shadow-purple-900/40"
+              >
                 Ver relatórios
               </button>
             </div>
