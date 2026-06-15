@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 
@@ -11,13 +12,9 @@ const vendedores = [
   { nome: "Maike", inicial: "M", valor: 1150, meta_valor: 2000, leads: 22, meta_leads: 30, vendas: 2, ligacoes: 5,  min_ligacoes: 40, chats: 17, conversao: 9  },
 ];
 
-const chipsDoTime = [
-  { vendedor: "Rian",  inicial: "R", aparelhos: [[{ numero: "(88) 91000-0001", status: "ativo", obs: "" }, { numero: "(88) 91000-0002", status: "ativo", obs: "" }], [{ numero: "(88) 91000-0003", status: "reserva", obs: "" }, { numero: "(88) 91000-0004", status: "reserva", obs: "" }]] },
-  { vendedor: "Caio",  inicial: "C", aparelhos: [[{ numero: "(88) 90000-0001", status: "ativo", obs: "" }, { numero: "(88) 90000-0002", status: "ativo", obs: "" }], [{ numero: "(88) 90000-0003", status: "reserva", obs: "" }, { numero: "(88) 90000-0004", status: "reserva", obs: "" }]] },
-  { vendedor: "Maike", inicial: "M", aparelhos: [[{ numero: "(88) 92000-0001", status: "ativo", obs: "" }, { numero: "(88) 92000-0002", status: "aquecendo", obs: "Aquecendo desde seg" }], [{ numero: "(88) 92000-0003", status: "reserva", obs: "" }, { numero: "(88) 92000-0004", status: "banido", obs: "Banido em 10/06" }]] },
-];
 
-const metasPadrao = { hora_inicio: "08:00", hora_fim: "18:00" };
+// Normaliza "08:00:00" → "08:00" para o input type="time"
+function normHora(h) { return h ? String(h).substring(0, 5) : ""; }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -39,24 +36,6 @@ function Card({ children, className = "" }) {
   return <div className={`bg-zinc-900 border border-zinc-800 rounded-2xl p-5 ${className}`}>{children}</div>;
 }
 
-function CampoInput({ label, type = "text", defaultValue, placeholder }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">{label}</label>
-      <input type={type} defaultValue={defaultValue} placeholder={placeholder}
-        className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm placeholder:text-zinc-600 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/30 transition-all [color-scheme:dark]"
-      />
-    </div>
-  );
-}
-
-function BotaoSalvar({ label }) {
-  return (
-    <button className="w-full bg-purple-600/10 border border-purple-500/25 text-purple-400 hover:bg-purple-600/20 font-semibold py-2.5 rounded-xl transition-colors text-sm active:scale-[0.98]">
-      {label}
-    </button>
-  );
-}
 
 function AvatarInicial({ inicial, size = "md" }) {
   const sz = size === "sm" ? "w-8 h-8 text-sm" : "w-10 h-10 text-base";
@@ -66,6 +45,242 @@ function AvatarInicial({ inicial, size = "md" }) {
     </div>
   );
 }
+
+// ─── Card de metas por vendedor (gerencia seu próprio state) ─────────────────
+
+function CardMeta({ vendedor, metaInicial }) {
+  const [form, setForm] = useState({
+    meta_valor_dia: metaInicial?.meta_valor_dia ?? 2000,
+    meta_leads_dia: metaInicial?.meta_leads_dia ?? 30,
+    hora_inicio:    normHora(metaInicial?.hora_inicio) || "08:00",
+    hora_fim:       normHora(metaInicial?.hora_fim)    || "18:00",
+  });
+  const [salvando, setSalvando] = useState(false);
+  const [salvo,    setSalvo]    = useState(false);
+  const [erro,     setErro]     = useState("");
+
+  function set(campo, valor) {
+    setForm((prev) => ({ ...prev, [campo]: valor }));
+  }
+
+  async function handleSalvar() {
+    setSalvando(true);
+    setSalvo(false);
+    setErro("");
+
+    const supabase = createClient();
+    const { error } = await supabase.from("metas").upsert(
+      {
+        id_meta:        `meta_${vendedor.id_vendedor}`,
+        id_vendedor:    vendedor.id_vendedor,
+        meta_valor_dia: Number(form.meta_valor_dia) || 2000,
+        meta_leads_dia: Number(form.meta_leads_dia) || 30,
+        hora_inicio:    form.hora_inicio || "08:00",
+        hora_fim:       form.hora_fim    || "18:00",
+      },
+      { onConflict: "id_meta" }
+    );
+
+    if (error) {
+      console.error("[META]", vendedor.nome, error.code, error.message);
+      setErro(`Erro ${error.code}: ${error.message}`);
+    } else {
+      setSalvo(true);
+      setTimeout(() => setSalvo(false), 3000);
+    }
+    setSalvando(false);
+  }
+
+  const inicial = vendedor.nome.charAt(0).toUpperCase();
+  const inputClass =
+    "bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/30 transition-all [color-scheme:dark]";
+  const labelClass = "text-xs font-semibold text-zinc-500 uppercase tracking-wide";
+
+  return (
+    <Card className="flex flex-col gap-4">
+      <div className="flex items-center gap-3">
+        <AvatarInicial inicial={inicial} size="sm" />
+        <p className="text-white font-semibold text-sm">{vendedor.nome}</p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="flex flex-col gap-1.5">
+          <label className={labelClass}>Meta R$/dia</label>
+          <input type="number" value={form.meta_valor_dia}
+            onChange={(e) => set("meta_valor_dia", e.target.value)}
+            className={inputClass} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label className={labelClass}>Leads/dia</label>
+          <input type="number" value={form.meta_leads_dia}
+            onChange={(e) => set("meta_leads_dia", e.target.value)}
+            className={inputClass} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label className={labelClass}>Hora início</label>
+          <input type="time" value={form.hora_inicio}
+            onChange={(e) => set("hora_inicio", e.target.value)}
+            className={inputClass} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label className={labelClass}>Hora fim</label>
+          <input type="time" value={form.hora_fim}
+            onChange={(e) => set("hora_fim", e.target.value)}
+            className={inputClass} />
+        </div>
+      </div>
+
+      {erro && (
+        <div className="bg-red-500/10 border border-red-500/25 rounded-xl px-3 py-2.5">
+          <p className="text-red-400 text-xs">{erro}</p>
+        </div>
+      )}
+
+      <button
+        onClick={handleSalvar}
+        disabled={salvando}
+        className="w-full bg-purple-600/10 border border-purple-500/25 text-purple-400 hover:bg-purple-600/20 disabled:opacity-50 disabled:cursor-not-allowed font-semibold py-2.5 rounded-xl transition-colors text-sm active:scale-[0.98]"
+      >
+        {salvando ? "Salvando…" : salvo ? "✓ Salvo!" : "Salvar metas"}
+      </button>
+    </Card>
+  );
+}
+
+// ─── Linha de um chip (numero + status + observacao) ─────────────────────────
+
+function ChipRow({ chave, valores, onChange }) {
+  const inputClass =
+    "bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-purple-500 transition-all";
+  return (
+    <div className="bg-zinc-800/50 rounded-xl p-3 flex flex-col gap-2">
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={valores.numero}
+          onChange={(e) => onChange(chave, "numero", e.target.value)}
+          placeholder="(xx) xxxxx-xxxx"
+          className={`flex-1 min-w-0 font-mono ${inputClass}`}
+        />
+        <select
+          value={valores.status}
+          onChange={(e) => onChange(chave, "status", e.target.value)}
+          className="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-2 text-sm text-white focus:outline-none focus:border-purple-500 transition-all cursor-pointer [color-scheme:dark]"
+        >
+          <option value="ok">Ativo</option>
+          <option value="aquecendo">Aquecendo</option>
+          <option value="reserva">Reserva</option>
+          <option value="banido">Banido</option>
+        </select>
+      </div>
+      <input
+        type="text"
+        value={valores.observacao}
+        onChange={(e) => onChange(chave, "observacao", e.target.value)}
+        placeholder="Observação (opcional)"
+        className={`w-full ${inputClass} placeholder:text-zinc-600`}
+      />
+    </div>
+  );
+}
+
+// ─── Card de chips por vendedor (gerencia seu próprio state) ──────────────────
+
+function CardChips({ vendedor, chipsList }) {
+  const id = vendedor.id_vendedor;
+  const getChip = (sfx) => chipsList.find((c) => c.id_chip === `${id}_${sfx}`);
+
+  const [form, setForm] = useState({
+    a1: { numero: getChip("a1")?.numero ?? "",    status: getChip("a1")?.status ?? "ok",     observacao: getChip("a1")?.observacao ?? "" },
+    a2: { numero: getChip("a2")?.numero ?? "",    status: getChip("a2")?.status ?? "ok",     observacao: getChip("a2")?.observacao ?? "" },
+    c1: { numero: getChip("c1")?.numero ?? "",    status: getChip("c1")?.status ?? "reserva", observacao: getChip("c1")?.observacao ?? "" },
+    c2: { numero: getChip("c2")?.numero ?? "",    status: getChip("c2")?.status ?? "reserva", observacao: getChip("c2")?.observacao ?? "" },
+  });
+  const [salvando, setSalvando] = useState(false);
+  const [salvo,    setSalvo]    = useState(false);
+  const [erro,     setErro]     = useState("");
+
+  function set(chave, campo, valor) {
+    setForm((prev) => ({ ...prev, [chave]: { ...prev[chave], [campo]: valor } }));
+  }
+
+  async function handleSalvar() {
+    setSalvando(true);
+    setSalvo(false);
+    setErro("");
+
+    const supabase = createClient();
+    const { error } = await supabase.from("chips").upsert(
+      [
+        { id_chip: `${id}_a1`, id_vendedor: id, aparelho: 1, tipo: "ativo",        numero: form.a1.numero, status: form.a1.status, observacao: form.a1.observacao || null },
+        { id_chip: `${id}_a2`, id_vendedor: id, aparelho: 1, tipo: "ativo",        numero: form.a2.numero, status: form.a2.status, observacao: form.a2.observacao || null },
+        { id_chip: `${id}_c1`, id_vendedor: id, aparelho: 2, tipo: "contingencia", numero: form.c1.numero, status: form.c1.status, observacao: form.c1.observacao || null },
+        { id_chip: `${id}_c2`, id_vendedor: id, aparelho: 2, tipo: "contingencia", numero: form.c2.numero, status: form.c2.status, observacao: form.c2.observacao || null },
+      ],
+      { onConflict: "id_chip" }
+    );
+
+    if (error) {
+      console.error("[CHIPS]", vendedor.nome, error.code, error.message);
+      setErro(`Erro ${error.code}: ${error.message}`);
+    } else {
+      setSalvo(true);
+      setTimeout(() => setSalvo(false), 3000);
+    }
+    setSalvando(false);
+  }
+
+  const inicial = vendedor.nome.charAt(0).toUpperCase();
+
+  return (
+    <Card className="flex flex-col gap-5">
+      <div className="flex items-center gap-3">
+        <AvatarInicial inicial={inicial} size="sm" />
+        <p className="text-white font-semibold text-sm">{vendedor.nome}</p>
+      </div>
+
+      {/* Aparelho 1 — Ativos */}
+      <div>
+        <div className="flex items-center gap-2 mb-3">
+          <div className="w-5 h-5 rounded-md bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-400">1</div>
+          <p className="text-xs text-zinc-500 font-medium">Aparelho 1 — Ativos</p>
+        </div>
+        <div className="flex flex-col gap-3">
+          <ChipRow chave="a1" valores={form.a1} onChange={set} />
+          <ChipRow chave="a2" valores={form.a2} onChange={set} />
+        </div>
+      </div>
+
+      {/* Aparelho 2 — Contingência */}
+      <div>
+        <div className="flex items-center gap-2 mb-3">
+          <div className="w-5 h-5 rounded-md bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-400">2</div>
+          <p className="text-xs text-zinc-500 font-medium">Aparelho 2 — Contingência</p>
+        </div>
+        <div className="flex flex-col gap-3">
+          <ChipRow chave="c1" valores={form.c1} onChange={set} />
+          <ChipRow chave="c2" valores={form.c2} onChange={set} />
+        </div>
+      </div>
+
+      {erro && (
+        <div className="bg-red-500/10 border border-red-500/25 rounded-xl px-3 py-2.5">
+          <p className="text-red-400 text-xs">{erro}</p>
+        </div>
+      )}
+
+      <button
+        onClick={handleSalvar}
+        disabled={salvando}
+        className="w-full bg-purple-600/10 border border-purple-500/25 text-purple-400 hover:bg-purple-600/20 disabled:opacity-50 disabled:cursor-not-allowed font-semibold py-2.5 rounded-xl transition-colors text-sm active:scale-[0.98]"
+      >
+        {salvando ? "Salvando…" : salvo ? "✓ Salvo!" : "Salvar chips"}
+      </button>
+    </Card>
+  );
+}
+
+// ─── Cartão de resumo por vendedor ────────────────────────────────────────────
 
 function CartaoVendedor({ v }) {
   const pct = Math.min(Math.round((v.valor / v.meta_valor) * 100), 100);
@@ -99,7 +314,7 @@ function CartaoVendedor({ v }) {
 
 // ─── Painel principal ─────────────────────────────────────────────────────────
 
-export default function PainelGestor({ nome }) {
+export default function PainelGestor({ nome, vendedoresList = [], metasList = [], chipsList = [] }) {
   const router = useRouter();
 
   async function handleSair() {
@@ -157,66 +372,38 @@ export default function PainelGestor({ nome }) {
         {/* Definir metas */}
         <section>
           <SecaoTitulo>Definir metas por vendedor</SecaoTitulo>
-          <div className="flex flex-col gap-4">
-            {vendedores.map((v) => (
-              <Card key={v.nome} className="flex flex-col gap-4">
-                <div className="flex items-center gap-3">
-                  <AvatarInicial inicial={v.inicial} size="sm" />
-                  <p className="text-white font-semibold text-sm">{v.nome}</p>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <CampoInput label="Meta R$/dia"  type="number" defaultValue={v.meta_valor} />
-                  <CampoInput label="Leads/dia"    type="number" defaultValue={v.meta_leads} />
-                  <CampoInput label="Hora início"  type="time"   defaultValue={metasPadrao.hora_inicio} />
-                  <CampoInput label="Hora fim"     type="time"   defaultValue={metasPadrao.hora_fim} />
-                </div>
-                <BotaoSalvar label="Salvar metas" />
-              </Card>
-            ))}
-          </div>
+          {vendedoresList.length === 0 ? (
+            <Card>
+              <p className="text-zinc-500 text-sm text-center py-2">
+                Nenhum vendedor encontrado na tabela.
+              </p>
+            </Card>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {vendedoresList.map((v) => {
+                const metaAtual = metasList.find((m) => m.id_vendedor === v.id_vendedor);
+                return (
+                  <CardMeta key={v.id_vendedor} vendedor={v} metaInicial={metaAtual} />
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Gestão de chips */}
         <section>
           <SecaoTitulo>Gestão de chips e aparelhos</SecaoTitulo>
-          <div className="flex flex-col gap-4">
-            {chipsDoTime.map((cv) => (
-              <Card key={cv.vendedor} className="flex flex-col gap-5">
-                <div className="flex items-center gap-3">
-                  <AvatarInicial inicial={cv.inicial} size="sm" />
-                  <p className="text-white font-semibold text-sm">{cv.vendedor}</p>
-                </div>
-                {cv.aparelhos.map((chips, apIdx) => (
-                  <div key={apIdx}>
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="w-5 h-5 rounded-md bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-400">{apIdx + 1}</div>
-                      <p className="text-xs text-zinc-500 font-medium">Aparelho {apIdx + 1} — {apIdx === 0 ? "Ativos" : "Contingência"}</p>
-                    </div>
-                    <div className="flex flex-col gap-3">
-                      {chips.map((chip, chipIdx) => (
-                        <div key={chipIdx} className="bg-zinc-800/50 rounded-xl p-3 flex flex-col gap-2">
-                          <div className="flex gap-2">
-                            <input type="text" defaultValue={chip.numero}
-                              className="flex-1 min-w-0 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm font-mono focus:outline-none focus:border-purple-500 transition-all" />
-                            <select defaultValue={chip.status}
-                              className="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-2 text-sm text-white focus:outline-none focus:border-purple-500 transition-all cursor-pointer">
-                              <option value="ativo">Ativo</option>
-                              <option value="aquecendo">Aquecendo</option>
-                              <option value="reserva">Reserva</option>
-                              <option value="banido">Banido</option>
-                            </select>
-                          </div>
-                          <input type="text" defaultValue={chip.obs} placeholder="Observação (opcional)"
-                            className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-white text-sm placeholder:text-zinc-600 focus:outline-none focus:border-purple-500 transition-all" />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-                <BotaoSalvar label="Salvar chips" />
-              </Card>
-            ))}
-          </div>
+          {vendedoresList.length === 0 ? (
+            <Card>
+              <p className="text-zinc-500 text-sm text-center py-2">Nenhum vendedor encontrado na tabela.</p>
+            </Card>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {vendedoresList.map((v) => (
+                <CardChips key={v.id_vendedor} vendedor={v} chipsList={chipsList} />
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Relatórios */}

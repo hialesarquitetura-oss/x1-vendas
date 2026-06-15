@@ -4,17 +4,8 @@ import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
 
-// ─── Chips ainda como exemplo (serão ligados ao banco em fase futura) ─────────
-
-const chips = [
-  { aparelho: 1, numero: "(88) 90000-0001", status: "ativo" },
-  { aparelho: 1, numero: "(88) 90000-0002", status: "ativo" },
-  { aparelho: 2, numero: "(88) 90000-0003", status: "reserva" },
-  { aparelho: 2, numero: "(88) 90000-0004", status: "reserva" },
-];
-
 const STATUS = {
-  ativo:     { label: "Ativo",     classes: "bg-green-500/10 text-green-400 border border-green-500/25" },
+  ok:        { label: "Ativo",     classes: "bg-green-500/10 text-green-400 border border-green-500/25" },
   aquecendo: { label: "Aquecendo", classes: "bg-yellow-500/10 text-yellow-400 border border-yellow-500/25" },
   reserva:   { label: "Reserva",   classes: "bg-zinc-700/60 text-zinc-400 border border-zinc-600/40" },
   banido:    { label: "Banido",    classes: "bg-red-500/10 text-red-400 border border-red-500/25" },
@@ -77,7 +68,7 @@ function CartaoMeta({ titulo, valorAtual, valorTotal, formatAtual, formatTotal, 
 
 // ─── Painel principal ─────────────────────────────────────────────────────────
 
-export default function PainelVendedor({ idVendedor, nome, inicial }) {
+export default function PainelVendedor({ idVendedor, nome, inicial, metaValor = 2000, metaLeads = 30, chips = [] }) {
   // ── Form
   const [canal, setCanal] = useState("ligacao");
   const [duracaoMin, setDuracaoMin] = useState("");
@@ -143,8 +134,7 @@ export default function PainelVendedor({ idVendedor, nome, inicial }) {
   const totalChats      = atendimentos.filter((a) => a.canal === "chat").length;
   const conversao       = totalLeads > 0 ? Math.round((totalVendas / totalLeads) * 100) : 0;
 
-  const metaValor  = 2000; // temporário — será ligado ao banco no próximo pedaço
-  const metaLeads  = 30;
+  // metaValor e metaLeads vêm do banco via props (ver vendedor/page.js)
 
   // ── Iniciar expediente
   async function handleIniciar() {
@@ -266,8 +256,8 @@ export default function PainelVendedor({ idVendedor, nome, inicial }) {
     router.refresh();
   }
 
-  const aparelho1 = chips.filter((c) => c.aparelho === 1);
-  const aparelho2 = chips.filter((c) => c.aparelho === 2);
+  const aparelho1 = chips.filter((c) => Number(c.aparelho) === 1);
+  const aparelho2 = chips.filter((c) => Number(c.aparelho) === 2);
 
   return (
     <div className="min-h-screen bg-zinc-950 pb-12">
@@ -430,33 +420,51 @@ export default function PainelVendedor({ idVendedor, nome, inicial }) {
         {/* ── Meus números ── */}
         <section>
           <SecaoTitulo>Meus números</SecaoTitulo>
-          <Card className="flex flex-col gap-5">
-            {[aparelho1, aparelho2].map((grupo, idx) => (
-              <div key={idx}>
-                <div className="flex items-center gap-2 mb-2.5">
-                  <div className="w-5 h-5 rounded-md bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-400">
-                    {idx + 1}
-                  </div>
-                  <p className="text-xs text-zinc-500 font-medium">
-                    Aparelho {idx + 1} — {idx === 0 ? "Ativos" : "Contingência"}
-                  </p>
-                </div>
-                <div className="flex flex-col gap-2">
-                  {grupo.map((chip) => (
-                    <div
-                      key={chip.numero}
-                      className="flex items-center justify-between bg-zinc-800/50 rounded-xl px-3.5 py-2.5"
-                    >
-                      <span className="text-sm text-zinc-200 font-mono tracking-wide">{chip.numero}</span>
-                      <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${STATUS[chip.status].classes}`}>
-                        {STATUS[chip.status].label}
-                      </span>
+          {chips.length === 0 ? (
+            <Card>
+              <p className="text-zinc-500 text-sm text-center py-2">
+                Nenhum número cadastrado ainda. Contate o gestor.
+              </p>
+            </Card>
+          ) : (
+            <Card className="flex flex-col gap-5">
+              {[aparelho1, aparelho2].map((grupo, idx) => (
+                <div key={idx}>
+                  <div className="flex items-center gap-2 mb-2.5">
+                    <div className="w-5 h-5 rounded-md bg-zinc-800 flex items-center justify-center text-xs font-bold text-zinc-400">
+                      {idx + 1}
                     </div>
-                  ))}
+                    <p className="text-xs text-zinc-500 font-medium">
+                      Aparelho {idx + 1} — {idx === 0 ? "Ativos" : "Contingência"}
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {grupo.map((chip) => {
+                      const st = STATUS[chip.status] ?? STATUS.reserva;
+                      return (
+                        <div
+                          key={chip.id_chip}
+                          className="flex items-center justify-between gap-3 bg-zinc-800/50 rounded-xl px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm text-zinc-200 font-mono tracking-wide">
+                              {chip.numero || "Não configurado"}
+                            </p>
+                            {chip.observacao ? (
+                              <p className="text-xs text-zinc-500 mt-0.5">{chip.observacao}</p>
+                            ) : null}
+                          </div>
+                          <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full flex-shrink-0 ${st.classes}`}>
+                            {st.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </Card>
+              ))}
+            </Card>
+          )}
         </section>
 
         {/* ── Registrar atendimento ── */}

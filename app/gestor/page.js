@@ -51,5 +51,28 @@ export default async function GestorPage() {
   if (!gestor) redirect("/");
   if (gestor.perfil === "vendedor") redirect("/vendedor");
 
-  return <PainelGestor nome={gestor.nome} />;
+  // Busca lista de vendedores (perfil vendedor) para o painel de metas
+  const { data: vendedoresList } = await supabase
+    .from("vendedores")
+    .select("id_vendedor, nome")
+    .eq("perfil", "vendedor");
+
+  // Busca metas cadastradas (pode ser vazio se ainda não cadastrou nenhuma)
+  const { data: metasList } = await supabase
+    .from("metas")
+    .select("id_meta, id_vendedor, meta_valor_dia, meta_leads_dia, hora_inicio, hora_fim");
+
+  // Busca todos os chips do time
+  const { data: chipsList } = await supabase
+    .from("chips")
+    .select("id_chip, id_vendedor, aparelho, tipo, numero, status, observacao");
+
+  return (
+    <PainelGestor
+      nome={gestor.nome}
+      vendedoresList={vendedoresList ?? []}
+      metasList={metasList ?? []}
+      chipsList={chipsList ?? []}
+    />
+  );
 }

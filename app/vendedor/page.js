@@ -53,11 +53,28 @@ export default async function VendedorPage() {
 
   const inicial = vendedor.nome.charAt(0).toUpperCase();
 
+  // Busca meta do vendedor logado (null se ainda não cadastrada)
+  const { data: meta } = await supabase
+    .from("metas")
+    .select("meta_valor_dia, meta_leads_dia")
+    .eq("id_vendedor", vendedor.id_vendedor)
+    .maybeSingle();
+
+  // Busca chips do vendedor logado
+  const { data: chips } = await supabase
+    .from("chips")
+    .select("id_chip, aparelho, tipo, numero, status, observacao")
+    .eq("id_vendedor", vendedor.id_vendedor)
+    .order("aparelho");
+
   return (
     <PainelVendedor
       idVendedor={vendedor.id_vendedor}
       nome={vendedor.nome}
       inicial={inicial}
+      metaValor={meta?.meta_valor_dia ?? 2000}
+      metaLeads={meta?.meta_leads_dia ?? 30}
+      chips={chips ?? []}
     />
   );
 }
