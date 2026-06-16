@@ -37,7 +37,125 @@ function filtrarPeriodo(atendimentos, periodo) {
   return atendimentos.filter((a) => a.data >= inicio && a.data <= fim);
 }
 
+// Gera array com todas as datas ("YYYY-MM-DD") entre inicio e fim, inclusive
+function gerarIntervaloDeDias(inicio, fim) {
+  const dias = [];
+  // Usa meio-dia para evitar problemas com horário de verão
+  const d = new Date(inicio + "T12:00:00");
+  const fimDate = new Date(fim + "T12:00:00");
+  while (d <= fimDate) {
+    dias.push(toStr(d));
+    d.setDate(d.getDate() + 1);
+  }
+  return dias;
+}
+
+// Retorna os dias que o gráfico deve exibir para o período atual
+function gerarDiasDoPeriodo(periodo, atendimentos) {
+  if (periodo === "tudo") {
+    if (atendimentos.length === 0) return [];
+    const datasOrdenadas = atendimentos.map((a) => a.data).sort();
+    return gerarIntervaloDeDias(datasOrdenadas[0], toStr(new Date()));
+  }
+  const { inicio, fim } = periodo === "semana" ? semanaAtual() : mesAtual();
+  return gerarIntervaloDeDias(inicio, fim);
+}
+
+// Formata a data para o label do eixo X conforme o período
+function formatarDataCurta(dataStr, periodo) {
+  const d = new Date(dataStr + "T12:00:00");
+  if (periodo === "semana") {
+    return ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][d.getDay()];
+  }
+  if (periodo === "mes") {
+    return String(d.getDate());
+  }
+  // "tudo": dd/mm
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
 function fmt(n) { return Number(n).toLocaleString("pt-BR"); }
+
+// ─── Gráfico de barras ────────────────────────────────────────────────────────
+
+const ALTURA_GRAFICO = 140; // px — altura da área das barras
+
+function GraficoBarras({ atendimentos, periodo }) {
+  const dias = gerarDiasDoPeriodo(periodo, atendimentos);
+
+  // Para cada dia do período, calcula o total vendido
+  const dados = dias.map((data) => {
+    const valor = atendimentos
+      .filter((a) => a.data === data && a.virou_venda)
+      .reduce((s, a) => s + Number(a.valor_venda || 0), 0);
+    return { data, valor };
+  });
+
+  const temVendas = dados.some((d) => d.valor > 0);
+
+  if (!temVendas) {
+    return (
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-5 py-8 text-center">
+        <p className="text-zinc-500 text-sm">Sem vendas no período.</p>
+      </div>
+    );
+  }
+
+  const maxValor = dados.reduce((max, d) => Math.max(max, d.valor), 1);
+
+  return (
+    <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
+      {/* Scroll horizontal para períodos com muitos dias (mes = 30 dias, tudo = N dias) */}
+      <div className="overflow-x-auto -mx-5 px-5">
+        <div className="flex gap-1 min-w-max pb-1">
+          {dados.map(({ data, valor }) => {
+            const altBarra = valor > 0
+              ? Math.max(Math.round((valor / maxValor) * ALTURA_GRAFICO), 6)
+              : 3;
+            const label = formatarDataCurta(data, periodo);
+
+            return (
+              <div
+                key={data}
+                className="flex flex-col items-center gap-1.5 group cursor-default"
+                style={{ width: 36 }}
+              >
+                {/* Área da barra — altura fixa, barra cresce de baixo para cima */}
+                <div
+                  className="w-full flex items-end justify-center relative"
+                  style={{ height: ALTURA_GRAFICO }}
+                >
+                  {/* Tooltip — aparece acima da barra ao passar o mouse */}
+                  {valor > 0 && (
+                    <div
+                      className="absolute left-1/2 -translate-x-1/2 bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-white whitespace-nowrap z-10 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none shadow-lg"
+                      style={{ bottom: altBarra + 8 }}
+                    >
+                      R$ {fmt(valor)}
+                    </div>
+                  )}
+                  {/* Barra */}
+                  <div
+                    className={`w-6 rounded-t-md transition-all duration-500 ${
+                      valor > 0
+                        ? "bg-purple-600 group-hover:bg-purple-500"
+                        : "bg-zinc-800/40"
+                    }`}
+                    style={{ height: altBarra }}
+                  />
+                </div>
+                {/* Label do dia */}
+                <p className="text-[10px] text-zinc-500 leading-none text-center select-none">
+                  {label}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ─── Componentes base ─────────────────────────────────────────────────────────
 
@@ -171,6 +289,12 @@ export default function PainelRelatorios({ nomeGestor, atendimentos, vendedoresL
               </div>
             </div>
           )}
+        </section>
+
+        {/* Evolução diária */}
+        <section>
+          <SecaoTitulo>Valor vendido por dia</SecaoTitulo>
+          <GraficoBarras atendimentos={atsFiltrados} periodo={periodo} />
         </section>
 
         {/* Ranking */}
